@@ -254,18 +254,16 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		diagnosticsState = claudeDiagnosticsRequestState{}
 	}
 	extraBetas, _ = extractAndRemoveBetasDoc(doc)
-	bodyForUpstream := doc.Bytes()
-	body = bodyForUpstream
-	bodyForTranslation := bodyForUpstream
-	advisorState.FilterUnknownIDsFromFinalBody(bodyForUpstream)
-	if cchSigning {
-		bodyForUpstream, err = signAnthropicMessagesBody(bodyForUpstream)
-		if err != nil {
-			return nil, fmt.Errorf("sign Claude CCH: %w", err)
-		}
+	body = doc.Bytes()
+	bodyForTranslation := body
+	advisorState.FilterUnknownIDsFromFinalBody(body)
+	isAnthropicBase := isAnthropicUpstreamBase(baseURL)
+	bodyForUpstream, err := prepareClaudeMessagesWireBody(body, isAnthropicBase, cchSigning)
+	if err != nil {
+		return nil, err
 	}
 	// Read-only validation must observe the final configured model and messages.
-	if errMidSystem := validateClaudeMidSystemMessageModel(bodyForUpstream, confirmedClaudeCode, isAnthropicUpstreamBase(baseURL)); errMidSystem != nil {
+	if errMidSystem := validateClaudeMidSystemMessageModel(bodyForUpstream, confirmedClaudeCode, isAnthropicBase); errMidSystem != nil {
 		return nil, errMidSystem
 	}
 	reporter.SetTranslatedReasoningEffort(bodyForUpstream, to.String())

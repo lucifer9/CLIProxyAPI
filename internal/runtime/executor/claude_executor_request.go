@@ -965,6 +965,28 @@ func isAnthropicUpstreamBase(baseURL string) bool {
 	return isAnthropicUpstreamURL(parsed)
 }
 
+// prepareClaudeMessagesWireBody projects the finalized Messages payload onto
+// the upstream dialect. Keep Anthropic's review request on first-party routes;
+// Claude-compatible upstreams can reject the top-level field as unknown.
+// Sign after this wire-only change so CCH covers the bytes that are sent.
+func prepareClaudeMessagesWireBody(body []byte, isAnthropicBase, cchSigning bool) ([]byte, error) {
+	if !isAnthropicBase && ojson.GetBytesNoCopy(body, "safeguards").Exists() {
+		wireDoc := ojson.NewDoc(body)
+		if err := wireDoc.Delete("safeguards"); err != nil {
+			return nil, fmt.Errorf("remove unsupported Claude safeguards: %w", err)
+		}
+		body = wireDoc.Bytes()
+	}
+	if !cchSigning {
+		return body, nil
+	}
+	signed, err := signAnthropicMessagesBody(body)
+	if err != nil {
+		return nil, fmt.Errorf("sign Claude CCH: %w", err)
+	}
+	return signed, nil
+}
+
 // extractAndRemoveBetas extracts the "betas" array from the body and removes it.
 // Returns the extracted betas as a string slice and the modified body.
 func extractAndRemoveBetas(body []byte) ([]string, []byte) {
@@ -1594,6 +1616,7 @@ func applyClaudeHeadersWithNativeProfile(
 			"X-Claude-Code-Prev-Tool-Durations",
 			"X-Claude-Code-Compaction",
 			"X-Claude-Code-Context-Compacted",
+			"X-Claude-Code-Prompt-Id",
 		} {
 			if val := helps.HeaderValueCaseInsensitive(incomingHeaders, hdr); val != "" {
 				r.Header.Set(hdr, val)
