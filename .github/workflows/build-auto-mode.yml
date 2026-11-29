@@ -1,0 +1,76 @@
+name: Build latest upstream with auto-mode patch
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: build-auto-mode-latest
+  cancel-in-progress: false
+
+jobs:
+  latest:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.select.outputs.tag }}
+      sha: ${{ steps.select.outputs.sha }}
+      artifact: ${{ steps.select.outputs.artifact }}
+      build: ${{ steps.select.outputs.build }}
+    steps:
+      - name: Select the latest official release
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM: router-for-me/CLIProxyAPI
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { printf 'Unexpected release tag: %s\n' "$tag" >&2; exit 1; }
+          sha=$(gh api "repos/$UPSTREAM/commits/$tag" --jq .sha)
+          [[ $sha =~ ^[0-9a-f]{40}$ ]] || { printf 'Invalid upstream commit: %s\n' "$sha" >&2; exit 1; }
+          artifact="cli-proxy-api-auto-$tag-$sha-$GITHUB_SHA-linux-amd64"
+          build=true
+          if [[ $GITHUB_EVENT_NAME == schedule ]]; then
+            exists=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+              -f name="$artifact" --jq 'any(.artifacts[]; .expired == false)')
+            if [[ $exists == true ]]; then build=false; fi
+          fi
+          printf 'tag=%s\nsha=%s\nartifact=%s\nbuild=%s\n' "$tag" "$sha" "$artifact" "$build" >> "$GITHUB_OUTPUT"
+          printf 'Upstream: %s (%s); build: **%s**\n' "$tag" "$sha" "$build" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: latest
+    if: needs.latest.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the maintained port and its baseline
+        uses: actions/checkout@v6
+        with:
+          path: port
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the exact upstream release commit
+        uses: actions/checkout@v6
+        with:
+          repository: router-for-me/CLIProxyAPI
+          ref: ${{ needs.latest.outputs.sha }}
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: upstream/go.mod
+          cache-dependency-path: upstream/go.sum
+      - name: Apply patch, run executor regressions and build
+        env:
+          RELEASE_TAG: ${{ needs.latest.outputs.tag }}
+        run: bash port/.github/scripts/build-auto-mode.sh upstream "$RELEASE_TAG" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.latest.outputs.artifact }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
