@@ -44,5 +44,5 @@ go -C "$upstream" build -trimpath \
 cp "$upstream/LICENSE" "$upstream/config.example.yaml" "$scratch/"
 printf 'upstream=%s\ncommit=%s\npatch_blob=%s\n' "$tag" "$sha" "$digest" > "$scratch/BUILD-INFO"
 mkdir -p "$out"
-tar -czf "$out/CLIProxyAPI_${version}_$(go env GOOS)_$(go env GOARCH).tar.gz" \
+tar -czf "$out/cli-proxy-api-$(go env GOOS)-$(go env GOARCH).tar.gz" \
   -C "$scratch" cli-proxy-api LICENSE config.example.yaml BUILD-INFO

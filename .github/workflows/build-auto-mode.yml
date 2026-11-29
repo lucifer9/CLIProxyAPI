@@ -7,7 +7,9 @@ on:
 
 permissions:
   contents: read
-  actions: read
+
+env:
+  ASSET_NAME: cli-proxy-api-linux-amd64.tar.gz
 
 concurrency:
   group: build-auto-mode-latest
@@ -15,11 +17,12 @@ concurrency:
 
 jobs:
   latest:
+    if: github.repository == 'lucifer9/CLIProxyAPI' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.select.outputs.tag }}
       sha: ${{ steps.select.outputs.sha }}
-      artifact: ${{ steps.select.outputs.artifact }}
+      release_prefix: ${{ steps.select.outputs.release_prefix }}
       build: ${{ steps.select.outputs.build }}
     steps:
       - name: Select the latest official release
@@ -33,14 +36,20 @@ jobs:
           [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { printf 'Unexpected release tag: %s\n' "$tag" >&2; exit 1; }
           sha=$(gh api "repos/$UPSTREAM/commits/$tag" --jq .sha)
           [[ $sha =~ ^[0-9a-f]{40}$ ]] || { printf 'Invalid upstream commit: %s\n' "$sha" >&2; exit 1; }
-          artifact="cli-proxy-api-auto-$tag-$sha-$GITHUB_SHA-linux-amd64"
+          prefix="auto-$tag-${sha:0:12}-${GITHUB_SHA:0:12}"
           build=true
           if [[ $GITHUB_EVENT_NAME == schedule ]]; then
-            exists=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
-              -f name="$artifact" --jq 'any(.artifacts[]; .expired == false)')
-            if [[ $exists == true ]]; then build=false; fi
+            latest="$RUNNER_TEMP/fork-latest.json"
+            status=$(curl -sS -o "$latest" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/latest")
+            case "$status" in
+              200) build=$(jq -r --arg p "$prefix-" --arg a "$ASSET_NAME" '
+                ((.tag_name | startswith($p)) and any(.assets[]; .name == $a and .state == "uploaded" and .size > 0)) | not' "$latest") ;;
+              404) ;; # No published release yet.
+              *) printf 'Cannot check fork release: HTTP %s\n' "$status" >&2; exit 1 ;;
+            esac
           fi
-          printf 'tag=%s\nsha=%s\nartifact=%s\nbuild=%s\n' "$tag" "$sha" "$artifact" "$build" >> "$GITHUB_OUTPUT"
+          printf 'tag=%s\nsha=%s\nrelease_prefix=%s\nbuild=%s\n' "$tag" "$sha" "$prefix" "$build" >> "$GITHUB_OUTPUT"
           printf 'Upstream: %s (%s); build: **%s**\n' "$tag" "$sha" "$build" >> "$GITHUB_STEP_SUMMARY"
 
   build:
@@ -71,6 +80,34 @@ jobs:
         run: bash port/.github/scripts/build-auto-mode.sh upstream "$RELEASE_TAG" dist
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ needs.latest.outputs.artifact }}
-          path: dist/*.tar.gz
+          name: release-bundle
+          path: dist/${{ env.ASSET_NAME }}
           if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  publish:
+    needs: [latest, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+          path: dist
+      - name: Publish the archive on the fork
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PREFIX: ${{ needs.latest.outputs.release_prefix }}
+          UPSTREAM_TAG: ${{ needs.latest.outputs.tag }}
+          UPSTREAM_SHA: ${{ needs.latest.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test -s "dist/$ASSET_NAME"
+          gh release create "$RELEASE_PREFIX-$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" "dist/$ASSET_NAME" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "CLIProxyAPI $UPSTREAM_TAG with auto-mode patch" \
+            --notes "Upstream: router-for-me/CLIProxyAPI@$UPSTREAM_SHA. Downstream: $GITHUB_SHA."
+          printf 'Download: %s/%s/releases/latest/download/%s\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$ASSET_NAME" >> "$GITHUB_STEP_SUMMARY"
