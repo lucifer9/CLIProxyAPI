@@ -74,7 +74,7 @@ jobs:
         with:
           go-version-file: upstream/go.mod
           cache-dependency-path: upstream/go.sum
-      - name: Apply patch, run executor regressions and build
+      - name: Apply patch, run auto-mode regressions and build
         env:
           RELEASE_TAG: ${{ needs.latest.outputs.tag }}
         run: bash port/.github/scripts/build-auto-mode.sh upstream "$RELEASE_TAG" dist

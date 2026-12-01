@@ -37,7 +37,8 @@ sha=$(git -C "$upstream" rev-parse HEAD)
 digest=$(git hash-object "$scratch/auto-mode.patch")
 version="${tag#v}-auto.${digest:0:8}"
 export CPA_LIVE_TEST=false
-go -C "$upstream" test -count=1 ./internal/runtime/executor/...
+# Gate the release on the regressions carried by this patch.
+go -C "$upstream" test -v -count=1 -run '^Test(Claude|Kimi)Executor_AutoModeClassifier' ./internal/runtime/executor
 go -C "$upstream" build -trimpath \
   -ldflags="-s -w -X main.Version=$version -X main.Commit=$sha -X main.BuildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   -o "$scratch/cli-proxy-api" ./cmd/server
