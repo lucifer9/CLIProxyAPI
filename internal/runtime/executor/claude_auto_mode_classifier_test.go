@@ -84,10 +84,13 @@ func TestClaudeExecutor_AutoModeClassifierGatewayHintsAndVerdicts(t *testing.T) 
 			for _, tc := range []struct {
 				name          string
 				prompt, class string
-				wantVerdicts  string
+				// spoofed marks caller hints that must not reach the wire; the
+				// first-party route may still send CPA's own defaults instead.
+				spoofed      bool
+				wantVerdicts string
 			}{
 				{name: "confirmed", prompt: promptID, class: "auxiliary", wantVerdicts: verdicts},
-				{name: "unconfirmed", wantVerdicts: verdicts},
+				{name: "unconfirmed", prompt: promptID, class: "auxiliary", spoofed: true, wantVerdicts: verdicts},
 				{name: "uncloaked", wantVerdicts: verdicts},
 				{name: "absent", class: "auxiliary"},
 			} {
@@ -134,11 +137,11 @@ func TestClaudeExecutor_AutoModeClassifierGatewayHintsAndVerdicts(t *testing.T) 
 					if err != nil {
 						t.Fatal(err)
 					}
-					if got := helps.HeaderValueCaseInsensitive(seenHeaders, "X-Claude-Code-Prompt-Id"); got != tc.prompt {
-						t.Errorf("wire Prompt-Id = %q, want %q", got, tc.prompt)
+					if got := helps.HeaderValueCaseInsensitive(seenHeaders, "X-Claude-Code-Prompt-Id"); (got == tc.prompt) == tc.spoofed {
+						t.Errorf("wire Prompt-Id = %q, caller %q, spoofed %v", got, tc.prompt, tc.spoofed)
 					}
-					if got := helps.HeaderValueCaseInsensitive(seenHeaders, "X-Claude-Code-Request-Class"); got != tc.class {
-						t.Errorf("wire Request-Class = %q, want %q", got, tc.class)
+					if got := helps.HeaderValueCaseInsensitive(seenHeaders, "X-Claude-Code-Request-Class"); (got == tc.class) == tc.spoofed {
+						t.Errorf("wire Request-Class = %q, caller %q, spoofed %v", got, tc.class, tc.spoofed)
 					}
 					wantSafeguards := autoModeSafeguards
 					if tc.name == "absent" {

@@ -20,8 +20,8 @@ if [[ $root != "$upstream" || $upstream == "$port" || -n $changes ]]; then
   printf 'Use a separate clean upstream checkout; the build applies its patch there.\n' >&2
   exit 1
 fi
-base=dbe641f286a489ecb39e3c041c554371e6add864 # v8.1.8: baseline of the maintained port
-paths=(internal/runtime/executor/claude_{executor_execute,executor_request,executor_stream,auto_mode_classifier_test}.go)
+base=2609fdf2c93df26c4178528166f14f9248c4f1b2 # v8.1.13: baseline of the maintained port
+paths=(internal/runtime/executor/claude_{executor_cloaking,executor_execute,executor_request,executor_stream,auto_mode_classifier_test}.go)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 # A private index includes new test files without staging any of the maintainer's work.
